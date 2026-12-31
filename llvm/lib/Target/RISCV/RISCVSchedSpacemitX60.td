@@ -137,19 +137,19 @@ class SMX60GetLMulCycles<string mx> {
   );
 }
 
-class SMX60GetVLMAX<string mx, int sew> {
+class SMX60GetVLMAX<string mx, int sew, int VLEN = SMX60VLEN> {
   defvar LMUL = SMX60GetLMulCycles<mx>.c;
   int val = !cond(
-    !eq(mx, "MF2") : !div(!div(SMX60VLEN, 2), sew),
-    !eq(mx, "MF4") : !div(!div(SMX60VLEN, 4), sew),
-    !eq(mx, "MF8") : !div(!div(SMX60VLEN, 8), sew),
-    true: !div(!mul(SMX60VLEN, LMUL), sew)
+    !eq(mx, "MF2") : !div(!div(VLEN, 2), sew),
+    !eq(mx, "MF4") : !div(!div(VLEN, 4), sew),
+    !eq(mx, "MF8") : !div(!div(VLEN, 8), sew),
+    true: !div(!mul(VLEN, LMUL), sew)
   );
 }
 
 // Latency for segmented loads and stores are calculated as vl * nf.
-class SMX60SegmentedLdStCycles<string mx, int sew, int nf> {
-  int c = !mul(SMX60GetVLMAX<mx, sew>.val, nf);
+class SMX60SegmentedLdStCycles<string mx, int sew, int nf, int VLEN = SMX60VLEN> {
+  int c = !mul(SMX60GetVLMAX<mx, sew, VLEN>.val, nf);
 }
 
 class SpacemitX60SchedModel : SchedMachineModel {
@@ -166,7 +166,8 @@ class SpacemitX60SchedModel : SchedMachineModel {
 
 multiclass SpacemitX60ModelResources<SchedMachineModel Model,
                                     int VSetCycles = 1,
-                                    int VSetVLCycles = 1> {
+                                    int VSetVLCycles = 1,
+                                    int VLEN = SMX60VLEN> {
 defvar ResourcePrefix = NAME;
 let SchedModel = Model in {
 
@@ -435,13 +436,13 @@ foreach mx = SchedMxList in {
 
   // Strided and indexed loads and stores
   foreach eew = [8, 16, 32, 64] in {
-    defvar StridedLdStLatAndOcc = SMX60GetVLMAX<mx, eew>.val;
+    defvar StridedLdStLatAndOcc = SMX60GetVLMAX<mx, eew, VLEN>.val;
     let Latency = StridedLdStLatAndOcc, ReleaseAtCycles = [StridedLdStLatAndOcc] in {
       defm "" : LMULWriteResMX<"WriteVLDS"  # eew, [SMX60_VLS], mx, IsWorstCase>;
       defm "" : LMULWriteResMX<"WriteVSTS"  # eew, [SMX60_VLS], mx, IsWorstCase>;
     }
 
-    defvar IndexedLdStLatAndOcc = !div(SMX60GetVLMAX<mx, eew>.val, 2);
+    defvar IndexedLdStLatAndOcc = !div(SMX60GetVLMAX<mx, eew, VLEN>.val, 2);
     let Latency = IndexedLdStLatAndOcc, ReleaseAtCycles = [IndexedLdStLatAndOcc] in {
       defm "" : LMULWriteResMX<"WriteVLDUX" # eew, [SMX60_VLS], mx, IsWorstCase>;
       defm "" : LMULWriteResMX<"WriteVLDOX" # eew, [SMX60_VLS], mx, IsWorstCase>;
@@ -458,7 +459,7 @@ foreach mx = SchedMxList in {
     foreach eew = [8, 16, 32, 64] in {
       defvar IsWorstCase = SMX60IsWorstCaseMX<mx, SchedMxList>.c;
 
-      defvar SegmentedLdStLatAndOcc = SMX60SegmentedLdStCycles<mx, eew, nf>.c;
+      defvar SegmentedLdStLatAndOcc = SMX60SegmentedLdStCycles<mx, eew, nf, VLEN>.c;
       let Latency = SegmentedLdStLatAndOcc, ReleaseAtCycles = [SegmentedLdStLatAndOcc] in {
         // Unit-stride segmented
         defm "" : LMULWriteResMX<"WriteVLSEG" # nf # "e" #eew, [SMX60_VLS], mx, IsWorstCase>;

@@ -20,7 +20,7 @@
 def SpacemitA100Model : SpacemitX60SchedModel;
 // Back-to-back vsetvli/vsetivli configurations measured three cycles;
 // register-configured vsetvl measured four cycles.
-defm SMTA100Base : SpacemitX60ModelResources<SpacemitA100Model, 3, 4>;
+defm SMTA100Base : SpacemitX60ModelResources<SpacemitA100Model, 3, 4, 1024>;
 defm SMTA100Base : SpacemitX60CopyResources<SpacemitA100Model, "SMTA100Base">;
 
 let SchedModel = SpacemitA100Model in {
@@ -34,22 +34,43 @@ let SchedModel = SpacemitA100Model in {
   def : InstRW<[SMTA100WriteIntDot, ReadDefault, ReadDefault, ReadDefault],
                (instrs SMT_VMADOTvtype, SMT_VMADOTUvtype,
                        SMT_VMADOTSUvtype, SMT_VMADOTUSvtype,
+                       SMT_VMADOT1vtype, SMT_VMADOT1Uvtype,
+                       SMT_VMADOT1SUvtype, SMT_VMADOT1USvtype,
+                       SMT_VMADOT2vtype, SMT_VMADOT2Uvtype,
+                       SMT_VMADOT2SUvtype, SMT_VMADOT2USvtype,
+                       SMT_VMADOT3vtype, SMT_VMADOT3Uvtype,
+                       SMT_VMADOT3SUvtype, SMT_VMADOT3USvtype,
                        PseudoSMT_VMADOT_M1, PseudoSMT_VMADOTU_M1,
-                       PseudoSMT_VMADOTSU_M1, PseudoSMT_VMADOTUS_M1)>;
+                       PseudoSMT_VMADOTSU_M1, PseudoSMT_VMADOTUS_M1,
+                       PseudoXSMT_VMADOT_M1, PseudoXSMT_VMADOTU_M1,
+                       PseudoXSMT_VMADOTSU_M1, PseudoXSMT_VMADOTUS_M1,
+                       PseudoXSMT_VMADOT1_M1, PseudoXSMT_VMADOT1U_M1,
+                       PseudoXSMT_VMADOT1SU_M1, PseudoXSMT_VMADOT1US_M1,
+                       PseudoXSMT_VMADOT2_M1, PseudoXSMT_VMADOT2U_M1,
+                       PseudoXSMT_VMADOT2SU_M1, PseudoXSMT_VMADOT2US_M1,
+                       PseudoXSMT_VMADOT3_M1, PseudoXSMT_VMADOT3U_M1,
+                       PseudoXSMT_VMADOT3SU_M1, PseudoXSMT_VMADOT3US_M1)>;
   def : InstRW<[SMTA100WriteSparseDot, ReadDefault, ReadDefault, ReadDefault,
                 ReadDefault],
                (instrs SMT_VMADOT_SP, SMT_VMADOTU_SP,
                        SMT_VMADOTSU_SP, SMT_VMADOTUS_SP,
                        PseudoSMT_VMADOT_SP_M1, PseudoSMT_VMADOTU_SP_M1,
-                       PseudoSMT_VMADOTSU_SP_M1, PseudoSMT_VMADOTUS_SP_M1)>;
+                       PseudoSMT_VMADOTSU_SP_M1, PseudoSMT_VMADOTUS_SP_M1,
+                       PseudoXSMT_VMADOT_SP_M1, PseudoXSMT_VMADOTU_SP_M1,
+                       PseudoXSMT_VMADOTSU_SP_M1, PseudoXSMT_VMADOTUS_SP_M1)>;
   def : InstRW<[SMTA100WriteHPDot, ReadDefault, ReadDefault, ReadDefault,
                 ReadDefault],
                (instrs SMT_VMADOT_HP, SMT_VMADOTU_HP,
                        SMT_VMADOTSU_HP, SMT_VMADOTUS_HP,
                        PseudoSMT_VMADOT_HP_M1, PseudoSMT_VMADOTU_HP_M1,
-                       PseudoSMT_VMADOTSU_HP_M1, PseudoSMT_VMADOTUS_HP_M1)>;
+                       PseudoSMT_VMADOTSU_HP_M1, PseudoSMT_VMADOTUS_HP_M1,
+                       PseudoXSMT_VMADOT_HP_M1, PseudoXSMT_VMADOTU_HP_M1,
+                       PseudoXSMT_VMADOTSU_HP_M1, PseudoXSMT_VMADOTUS_HP_M1)>;
   def : InstRW<[SMTA100WriteFPDot, ReadDefault, ReadDefault, ReadDefault],
-               (instrs SMT_VFWMADOT, PseudoSMT_VFWMADOT_M1)>;
+               (instrs SMT_VFWMADOT, SMT_VFWMADOT1, SMT_VFWMADOT2, SMT_VFWMADOT3,
+                       PseudoSMT_VFWMADOT_M1,
+                       PseudoXSMT_VFWMADOT_M1, PseudoXSMT_VFWMADOT1_M1,
+                       PseudoXSMT_VFWMADOT2_M1, PseudoXSMT_VFWMADOT3_M1)>;
 
   // K3 A100 LMUL=1 measurements across all supported SEWs and immediates:
   // pack has five-cycle dependency latency / four-cycle reciprocal throughput;

@@ -65,27 +65,31 @@ let DecoderNamespace = "XSMT" in {
                  (ins VR:$vs1, VR:$vs2, uimm2:$imm2), opcodestr,
                  "$vd, $vs1, $vs2, $imm2">, Sched<[]>;
 
-  let Predicates = [HasVendorXSMTVDotII, IsRV64], ElementsDependOn = EltDepsNone in {
+  let Predicates = [HasVendorXSMTVDotII, IsRV64], ElementsDependOn = EltDepsNone,
+      ReadsPastVL = 1 in {
     let VS1VS2Constraint = WidenV in {
-      // Base VMADOT II instructions
-      // Support smt.vmadot/smt.vmadotu/smt.vmadotus/smt.vmadotsu
-      foreach a = VTypeEncodes in
-        def SMT_VMADOT#!toupper(a.Name)#"vtype" :
-            SMTVMADotII<a.Encoding, "smt.vmadot"#a.Name>, Sched<[]>;
+      let DestEEW = EEWSEWx4 in {
+        // Base VMADOT II instructions
+        // Support smt.vmadot/smt.vmadotu/smt.vmadotus/smt.vmadotsu
+        foreach a = VTypeEncodes in
+          def SMT_VMADOT#!toupper(a.Name)#"vtype" :
+              SMTVMADotII<a.Encoding, "smt.vmadot"#a.Name>, Sched<[]>;
 
-      // VMADOT Slide
-      foreach a = SlideEncodes in
-        foreach b = VTypeEncodes in
-          def SMT_VMADOT#!toupper(a.Name)#!toupper(b.Name)#"vtype":
-              SMTVMADotSlideII<a.Encoding, b.Encoding, "smt.vmadot"#a.Name#b.Name>, Sched<[]>;
+        // VMADOT Slide
+        foreach a = SlideEncodes in
+          foreach b = VTypeEncodes in
+            def SMT_VMADOT#!toupper(a.Name)#!toupper(b.Name)#"vtype":
+                SMTVMADotSlideII<a.Encoding, b.Encoding, "smt.vmadot"#a.Name#b.Name>, Sched<[]>;
 
-      // Support smt.vmadot.sp/smt.vmadotu.sp/smt.vmadotus.sp/smt.vmadotsu.sp
-      foreach a = VTypeEncodes in
-        def SMT_VMADOT#!toupper(a.Name)#_SP :
-            SMTVMADOTSP<a.Encoding, "smt.vmadot"#a.Name#".sp",
-                        "$vd, $vs1, $vs2, $vmask, $imm2$vtype">, Sched<[]>;
+        // Support smt.vmadot.sp/smt.vmadotu.sp/smt.vmadotus.sp/smt.vmadotsu.sp
+        foreach a = VTypeEncodes in
+          def SMT_VMADOT#!toupper(a.Name)#_SP :
+              SMTVMADOTSP<a.Encoding, "smt.vmadot"#a.Name#".sp",
+                          "$vd, $vs1, $vs2, $vmask, $imm2$vtype">, Sched<[]>;
+      }
 
       // Support smt.vmadot.hp/smt.vmadotu.hp/smt.vmadotus.hp/smt.vmadotsu.hp
+      let DestEEW = EEWSEWx2 in
       foreach c = HPEncodes in
         def SMT_VMADOT#!toupper(c.Name)#_HP :
             SMTVMADOTHP<c.Encoding, "smt.vmadot"#c.Name#".hp",
@@ -259,4 +263,173 @@ let Predicates = [HasVendorXSMTVDotII, IsRV64] in {
                        nxv4f32:$vd, nxv4f16:$vs1, nxv4f16:$vs2)),
             (PseudoSMT_VFWMADOT_M1 VRM2:$vd, VR:$vs1, VR:$vs2,
                                  (XLenVT -1), (XLenVT 5))>;
+}
+
+//===----------------------------------------------------------------------===//
+// Policy-coalesced XSMTVDotII (`@llvm.riscv.smt.*`) pseudos & ISel patterns
+//===----------------------------------------------------------------------===//
+
+def smt_uimm1 : RISCVOp<i32>, TImmLeaf<i32, [{ return isUInt<1>(Imm); }]> {
+  let OperandType = "OPERAND_UIMM1";
+}
+
+class XSMTDotPseudo<Instruction Base, bit IsInteger, bit IsSlide = 0>
+    : RISCVVPseudo<(outs VRM2:$vd_wb),
+                   !if(IsInteger,
+                       !if(IsSlide,
+                           (ins VRM2:$vd, VRM2:$vs1, VR:$vs2, SMT_I8:$vtype,
+                                AVL:$vl, sew:$sew, vec_policy:$policy),
+                           (ins VRM2:$vd, VR:$vs1, VR:$vs2, SMT_INT:$vtype,
+                                AVL:$vl, sew:$sew, vec_policy:$policy)),
+                       !if(IsSlide,
+                           (ins VRM2:$vd, VRM2:$vs1, VR:$vs2,
+                                AVL:$vl, sew:$sew, vec_policy:$policy),
+                           (ins VRM2:$vd, VR:$vs1, VR:$vs2,
+                                AVL:$vl, sew:$sew, vec_policy:$policy)))> {
+  let BaseInstr = Base;
+  let VLMul = 0;
+  let HasVLOp = 1;
+  let HasSEWOp = 1;
+  let HasVecPolicyOp = 1;
+  let ReadsPastVL = 1;
+  let Uses = [VL, VTYPE];
+  let Constraints = "@earlyclobber $vd_wb, $vd = $vd_wb";
+  let hasSideEffects = 0;
+  let mayLoad = 0;
+  let mayStore = 0;
+}
+
+class XSMTParamDotPseudo<Instruction Base, bit IsHP>
+    : RISCVVPseudo<!if(IsHP, (outs ZZZ_VRSMTNoV0V1:$vd_wb), (outs VRM2NoV0:$vd_wb)),
+                   !if(IsHP,
+                       (ins ZZZ_VRSMTNoV0V1:$vd, ZZZ_VRSMTNoV0V1:$vs1,
+                            ZZZ_VRSMTNoV0V1:$vs2, ZZZ_VRSMTV0V1:$vmask,
+                            smt_uimm3:$imm, SMT_INT:$vtype,
+                            AVL:$vl, sew:$sew, vec_policy:$policy),
+                       (ins VRM2NoV0:$vd, VRM2NoV0:$vs1,
+                            ZZZ_VRSMTNoV0V1:$vs2, ZZZ_VRSMTV0V1:$vmask,
+                            smt_uimm2:$imm, SMT_INT:$vtype,
+                            AVL:$vl, sew:$sew, vec_policy:$policy))> {
+  let BaseInstr = Base;
+  let VLMul = 0;
+  let HasVLOp = 1;
+  let HasSEWOp = 1;
+  let HasVecPolicyOp = 1;
+  let ReadsPastVL = 1;
+  let Uses = [VL, VTYPE];
+  let Constraints = "@earlyclobber $vd_wb, $vd = $vd_wb";
+  let hasSideEffects = 0;
+  let mayLoad = 0;
+  let mayStore = 0;
+}
+
+let Predicates = [HasVendorXSMTVDotII, IsRV64] in {
+  foreach Op = ["vpack", "vupack"] in {
+    foreach T = [nxv8i8, nxv4i16, nxv2i32, nxv1i64] in {
+      defvar WideT = !cast<ValueType>("nxv" # !mul(T.nElem, 2) # "i" #
+                                      T.ElementType.Size);
+      def : Pat<(WideT (!cast<Intrinsic>("int_riscv_smt_" # Op)
+                        T:$vs1, T:$vs2, smt_uimm2:$imm2)),
+                (!cast<Instruction>("PseudoSMT_" # !toupper(Op) # "_VV_M1")
+                    VR:$vs1, VR:$vs2, smt_uimm2:$imm2,
+                    (XLenVT -1), (XLenVT !logtwo(T.ElementType.Size)))>;
+    }
+  }
+  foreach Op = ["vnpack", "vnspack"] in {
+    foreach T = [nxv8i8, nxv4i16, nxv2i32] in {
+      defvar NarrowInT = !cast<ValueType>("nxv" # !srl(T.nElem, 1) # "i" #
+                                          !mul(T.ElementType.Size, 2));
+      def : Pat<(T (!cast<Intrinsic>("int_riscv_smt_" # Op)
+                    NarrowInT:$vs1, NarrowInT:$vs2, smt_uimm2:$imm2)),
+                (!cast<Instruction>("PseudoSMT_" # !toupper(Op) # "_VV_M1")
+                    VR:$vs1, VR:$vs2, smt_uimm2:$imm2,
+                    (XLenVT -1), (XLenVT !logtwo(T.ElementType.Size)))>;
+    }
+  }
+  foreach Op = ["vnpack4", "vnspack4"] in
+    def : Pat<(!cast<Intrinsic>("int_riscv_smt_" # Op)
+                nxv8i8:$vs1, nxv8i8:$vs2, smt_uimm2:$imm2),
+              (!cast<Instruction>("PseudoSMT_" # !toupper(Op) # "_VV_M1")
+                  VR:$vs1, VR:$vs2, smt_uimm2:$imm2,
+                  (XLenVT -1), (XLenVT 3))>;
+
+  foreach Suffix = ["", "u", "su", "us"] in {
+    defvar HPReal = !cast<Instruction>("SMT_VMADOT" # !toupper(Suffix) # "_HP");
+    defvar SPReal = !cast<Instruction>("SMT_VMADOT" # !toupper(Suffix) # "_SP");
+    defvar HPIntr = !cast<Intrinsic>("int_riscv_smt_vmadot" # Suffix # "_hp");
+    defvar SPIntr = !cast<Intrinsic>("int_riscv_smt_vmadot" # Suffix # "_sp");
+
+    def "PseudoXSMT_VMADOT" # !toupper(Suffix) # "_HP_M1" :
+        XSMTParamDotPseudo<HPReal, 1>;
+    def "PseudoXSMT_VMADOT" # !toupper(Suffix) # "_SP_M1" :
+        XSMTParamDotPseudo<SPReal, 0>;
+
+    def : Pat<(nxv4f16 (HPIntr nxv4f16:$vd, nxv8i8:$vs1, nxv8i8:$vs2,
+                               nxv8i8:$vmask, smt_uimm3:$imm, (i32 3))),
+              (!cast<Instruction>("PseudoXSMT_VMADOT" # !toupper(Suffix) # "_HP_M1")
+                  ZZZ_VRSMTNoV0V1:$vd, ZZZ_VRSMTNoV0V1:$vs1,
+                  ZZZ_VRSMTNoV0V1:$vs2, ZZZ_VRSMTV0V1:$vmask,
+                  smt_uimm3:$imm, (XLenVT 3), (XLenVT -1), (XLenVT 3), (XLenVT 3))>;
+    def : Pat<(nxv4f16 (HPIntr nxv4f16:$vd, nxv8i8:$vs1, nxv8i8:$vs2,
+                               nxv8i8:$vmask, smt_uimm3:$imm, (i32 2))),
+              (!cast<Instruction>("PseudoXSMT_VMADOT" # !toupper(Suffix) # "_HP_M1")
+                  ZZZ_VRSMTNoV0V1:$vd, ZZZ_VRSMTNoV0V1:$vs1,
+                  ZZZ_VRSMTNoV0V1:$vs2, ZZZ_VRSMTV0V1:$vmask,
+                  smt_uimm3:$imm, (XLenVT 2), (XLenVT -1), (XLenVT 3), (XLenVT 3))>;
+
+    def : Pat<(nxv4i32 (SPIntr nxv4i32:$vd, nxv16i8:$vs1, nxv8i8:$vs2,
+                               nxv8i8:$vmask, smt_uimm2:$imm, (i32 3))),
+              (!cast<Instruction>("PseudoXSMT_VMADOT" # !toupper(Suffix) # "_SP_M1")
+                  VRM2NoV0:$vd, VRM2NoV0:$vs1, ZZZ_VRSMTNoV0V1:$vs2,
+                  ZZZ_VRSMTV0V1:$vmask, smt_uimm2:$imm, (XLenVT 3),
+                  (XLenVT -1), (XLenVT 3), (XLenVT 3))>;
+    def : Pat<(nxv4i32 (SPIntr nxv4i32:$vd, nxv16i8:$vs1, nxv8i8:$vs2,
+                               nxv8i8:$vmask, smt_uimm1:$imm, (i32 2))),
+              (!cast<Instruction>("PseudoXSMT_VMADOT" # !toupper(Suffix) # "_SP_M1")
+                  VRM2NoV0:$vd, VRM2NoV0:$vs1, ZZZ_VRSMTNoV0V1:$vs2,
+                  ZZZ_VRSMTV0V1:$vmask, smt_uimm1:$imm, (XLenVT 2),
+                  (XLenVT -1), (XLenVT 3), (XLenVT 3))>;
+
+    defvar Real = !cast<Instruction>("SMT_VMADOT" # !toupper(Suffix) # "vtype");
+    defvar Intr = !cast<Intrinsic>("int_riscv_smt_vmadot" # Suffix);
+    def "PseudoXSMT_VMADOT" # !toupper(Suffix) # "_M1" :
+        XSMTDotPseudo<Real, 1, 0>;
+    def : Pat<(nxv4i32 (Intr nxv4i32:$vd, nxv8i8:$vs1, nxv8i8:$vs2, (i32 3))),
+              (!cast<Instruction>("PseudoXSMT_VMADOT" # !toupper(Suffix) # "_M1")
+                  VRM2:$vd, VR:$vs1, VR:$vs2,
+                  (XLenVT 3), (XLenVT -1), (XLenVT 3), (XLenVT 3))>;
+    def : Pat<(nxv4i32 (Intr nxv4i32:$vd, nxv8i8:$vs1, nxv8i8:$vs2, (i32 2))),
+              (!cast<Instruction>("PseudoXSMT_VMADOT" # !toupper(Suffix) # "_M1")
+                  VRM2:$vd, VR:$vs1, VR:$vs2,
+                  (XLenVT 2), (XLenVT -1), (XLenVT 3), (XLenVT 3))>;
+
+    foreach Slide = ["1", "2", "3"] in {
+      defvar SlideReal =
+          !cast<Instruction>("SMT_VMADOT" # Slide # !toupper(Suffix) # "vtype");
+      defvar SlideIntr =
+          !cast<Intrinsic>("int_riscv_smt_vmadot" # Slide # Suffix);
+      def "PseudoXSMT_VMADOT" # Slide # !toupper(Suffix) # "_M1" :
+          XSMTDotPseudo<SlideReal, 1, 1>;
+      def : Pat<(nxv4i32 (SlideIntr nxv4i32:$vd, nxv16i8:$vs1, nxv8i8:$vs2)),
+                (!cast<Instruction>("PseudoXSMT_VMADOT" # Slide # !toupper(Suffix) # "_M1")
+                    VRM2:$vd, VRM2:$vs1, VR:$vs2,
+                    (XLenVT 3), (XLenVT -1), (XLenVT 3), (XLenVT 3))>;
+    }
+  }
+
+  def PseudoXSMT_VFWMADOT_M1 : XSMTDotPseudo<SMT_VFWMADOT, 0, 0>;
+  def : Pat<(nxv4f32 (int_riscv_smt_vfwmadot
+                      nxv4f32:$vd, nxv4f16:$vs1, nxv4f16:$vs2)),
+            (PseudoXSMT_VFWMADOT_M1 VRM2:$vd, VR:$vs1, VR:$vs2,
+                                    (XLenVT -1), (XLenVT 4), (XLenVT 3))>;
+
+  foreach Slide = ["1", "2", "3"] in {
+    def "PseudoXSMT_VFWMADOT" # Slide # "_M1" :
+        XSMTDotPseudo<!cast<Instruction>("SMT_VFWMADOT" # Slide), 0, 1>;
+    def : Pat<(nxv4f32 (!cast<Intrinsic>("int_riscv_smt_vfwmadot" # Slide)
+                        nxv4f32:$vd, nxv8f16:$vs1, nxv4f16:$vs2)),
+              (!cast<Instruction>("PseudoXSMT_VFWMADOT" # Slide # "_M1")
+                  VRM2:$vd, VRM2:$vs1, VR:$vs2,
+                  (XLenVT -1), (XLenVT 4), (XLenVT 3))>;
+  }
 }
