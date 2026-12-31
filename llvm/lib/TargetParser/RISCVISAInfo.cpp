@@ -545,7 +545,8 @@ RISCVISAInfo::parseNormalizedArchString(StringRef Arch) {
         return getError("conflicting base ISAs '" + Twine(BaseISA) + "' and '" +
                         ExtName + "'");
     } else if (RISCVISAUtils::AllStdExts.contains(ExtName[0]) &&
-               ExtName.size() > 1) {
+               ExtName.size() > 1 &&
+               !RISCVISAInfo::isSupportedExtension(ExtName)) {
       return getError("extension '" + Twine(ExtName[0]) +
                       "' is missing version number");
     }
@@ -686,7 +687,15 @@ RISCVISAInfo::parseArchString(StringRef Arch, bool EnableExperimentalExtension,
 
     do {
       StringRef Name, Vers, Desc;
-      if (RISCVISAUtils::AllStdExts.contains(Ext.front())) {
+      if (Ext.starts_with("tx") &&
+          RISCVISAInfo::isSupportedExtension(
+              Ext.substr(0, findLastNonVersionCharacter(Ext) + 1))) {
+        Desc = "non-standard user-level extension";
+        auto Pos = findLastNonVersionCharacter(Ext) + 1;
+        Name = Ext.substr(0, Pos);
+        Vers = Ext.substr(Pos);
+        Ext = StringRef();
+      } else if (RISCVISAUtils::AllStdExts.contains(Ext.front())) {
         Name = Ext.take_front(1);
         Ext = Ext.drop_front();
         Vers = Ext;

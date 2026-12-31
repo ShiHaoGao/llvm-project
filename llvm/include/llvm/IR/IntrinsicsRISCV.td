@@ -2560,3 +2560,4 @@ include "llvm/IR/IntrinsicsRISCVBuckyballExt.td"
 //===----------------------------------------------------------------------===//
 include "llvm/IR/IntrinsicsRISCVXSAIZamesZmasync.td"
 include "llvm/IR/IntrinsicsRISCVXSpacemiT.td"
+include "llvm/IR/IntrinsicsRISCVTX.td"

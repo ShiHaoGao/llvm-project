@@ -2590,6 +2590,7 @@ include "RISCVInstrInfoXBuckyballExt.td"
 include "RISCVInstrInfoXSpacemiTIME.td"
 include "RISCVInstrInfoXAIF.td"
 include "RISCVInstrInfoXTTTensixBH.td"
+include "RISCVInstrRVT.td"
 
 //===----------------------------------------------------------------------===//
 // Global ISel
