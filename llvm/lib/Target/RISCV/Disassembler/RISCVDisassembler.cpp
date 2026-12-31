@@ -683,6 +683,58 @@ static DecodeStatus decodeMvsa01Rs2Operand(MCInst &Inst, uint32_t RegNo,
   return MCDisassembler::Success;
 }
 
+static DecodeStatus decodeBDLDmaCsrId(MCInst &Inst, uint32_t Imm,
+                                      uint64_t Address,
+                                      const MCDisassembler *Decoder) {
+  if (Imm > 0x12)
+    return MCDisassembler::Fail;
+  Inst.addOperand(MCOperand::createImm(Imm));
+  return MCDisassembler::Success;
+}
+
+static DecodeStatus decodeBDLZttGMode(MCInst &Inst, uint32_t Imm,
+                                      uint64_t Address,
+                                      const MCDisassembler *Decoder) {
+  if (Imm != 0 && Imm != 2)
+    return MCDisassembler::Fail;
+  Inst.addOperand(MCOperand::createImm(Imm));
+  return MCDisassembler::Success;
+}
+
+static DecodeStatus decodeBDLMr5Any(MCInst &Inst, uint32_t Imm,
+                                    uint64_t Address,
+                                    const MCDisassembler *Decoder) {
+  if (Imm > 23)
+    return MCDisassembler::Fail;
+  Inst.addOperand(MCOperand::createImm(Imm));
+  return MCDisassembler::Success;
+}
+
+static DecodeStatus decodeBDLMr5AB(MCInst &Inst, uint32_t Imm, uint64_t Address,
+                                   const MCDisassembler *Decoder) {
+  if (!((Imm <= 7) || (Imm >= 16 && Imm <= 23)))
+    return MCDisassembler::Fail;
+  Inst.addOperand(MCOperand::createImm(Imm));
+  return MCDisassembler::Success;
+}
+
+static DecodeStatus decodeBDLMr5Acc(MCInst &Inst, uint32_t Imm,
+                                    uint64_t Address,
+                                    const MCDisassembler *Decoder) {
+  if (Imm < 8 || Imm > 15)
+    return MCDisassembler::Fail;
+  Inst.addOperand(MCOperand::createImm(Imm));
+  return MCDisassembler::Success;
+}
+
+static DecodeStatus decodeBDLMr5B(MCInst &Inst, uint32_t Imm, uint64_t Address,
+                                  const MCDisassembler *Decoder) {
+  if (Imm < 16 || Imm > 23)
+    return MCDisassembler::Fail;
+  Inst.addOperand(MCOperand::createImm(Imm));
+  return MCDisassembler::Success;
+}
+
 #include "RISCVGenDisassemblerTables.inc"
 
 namespace {
@@ -759,6 +811,10 @@ static constexpr FeatureBitset XSMTGroup = {RISCV::FeatureVendorXSMTVDot,
 static constexpr FeatureBitset XAIFGroup = {RISCV::FeatureVendorXAIFET};
 static constexpr FeatureBitset BDLAMEGroup = {RISCV::FeatureVendorXBDLAME};
 
+static constexpr FeatureBitset XBDLGroup = {
+    RISCV::FeatureVendorXBDLDMA, RISCV::FeatureVendorXBDLEvt,
+    RISCV::FeatureVendorXBDLZtt, RISCV::FeatureVendorXBDLRVV};
+
 static constexpr DecoderListEntry DecoderList32[]{
     // Vendor Extensions
     {DecoderTableBDLAME32, BDLAMEGroup, "BDL AME (Ztt v0.7)"},
@@ -773,6 +829,7 @@ static constexpr DecoderListEntry DecoderList32[]{
     {DecoderTableXAndes32, XAndesGroup, "Andes extensions"},
     {DecoderTableXSMT32, XSMTGroup, "SpacemiT extensions"},
     {DecoderTableXAIF32, XAIFGroup, "AI Foundry extensions"},
+    {DecoderTableXBDL32, XBDLGroup, "BDLv1-mini extensions"},
     // Standard Extensions
     {DecoderTable32, {}, "standard 32-bit instructions"},
     {DecoderTableRV32Only32, {}, "RV32-only standard 32-bit instructions"},
@@ -811,6 +868,10 @@ DecodeStatus RISCVDisassembler::getInstruction32(MCInst &MI, uint64_t &Size,
         decodeInstruction(Entry.Table, MI, Insn, Address, this, STI);
     if (Result == MCDisassembler::Fail)
       continue;
+
+    if (MI.getOpcode() == RISCV::BDL_VTREDMV_V &&
+        MI.getOperand(0).getReg() == MI.getOperand(1).getReg())
+      return MCDisassembler::Fail;
 
     return Result;
   }
