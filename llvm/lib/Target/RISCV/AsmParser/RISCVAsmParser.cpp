@@ -840,6 +840,32 @@ public:
         [](int64_t Imm) { return Imm > 0 && isUInt<6>(Imm - 1); });
   }
 
+  bool isBDLDmaCsrId() const {
+    return isUImmPred([](int64_t Imm) { return Imm >= 0 && Imm <= 0x12; });
+  }
+
+  bool isBDLZttGMode() const {
+    return isUImmPred([](int64_t Imm) { return Imm == 0 || Imm == 2; });
+  }
+
+  bool isBDLMr5Any() const {
+    return isUImmPred([](int64_t Imm) { return Imm >= 0 && Imm <= 23; });
+  }
+
+  bool isBDLMr5AB() const {
+    return isUImmPred([](int64_t Imm) {
+      return (Imm >= 0 && Imm <= 7) || (Imm >= 16 && Imm <= 23);
+    });
+  }
+
+  bool isBDLMr5Acc() const {
+    return isUImmPred([](int64_t Imm) { return Imm >= 8 && Imm <= 15; });
+  }
+
+  bool isBDLMr5B() const {
+    return isUImmPred([](int64_t Imm) { return Imm >= 16 && Imm <= 23; });
+  }
+
   bool isUImm5GE6Plus1() const {
     return isUImmPred(
         [](int64_t Imm) { return Imm >= 6 && isUInt<5>(Imm - 1); });
@@ -4384,6 +4410,15 @@ bool RISCVAsmParser::validateInstruction(MCInst &Inst,
     }
   }
 
+  if (Opcode == RISCV::BDL_VTREDMV_V) {
+    MCRegister Vd = Inst.getOperand(0).getReg();
+    MCRegister Vs2 = Inst.getOperand(1).getReg();
+    if (Vd == Vs2) {
+      SMLoc Loc = Operands[1]->getStartLoc();
+      return Error(Loc, "bdl.vtredmv.v destination and source registers cannot overlap");
+    }
+  }
+
   if (isZvvfmmScaleOpcode(Opcode)) {
     auto CheckOperandDoesNotOverlapV0 = [&](int OperandIdx,
                                             unsigned ParsedIdx) {
@@ -4552,7 +4587,11 @@ bool RISCVAsmParser::processInstruction(MCInst &Inst, SMLoc IDLoc,
   // construction. Check the Tensix contract without changing the ordinary
   // assembler's .attribute arch handling of the base architecture.
   if (getSTI().getFeatureBits()[RISCV::FeatureVendorXTTTensixBH] ||
-      getSTI().getFeatureBits()[RISCV::FeatureVendorXTTTensixWH])
+      getSTI().getFeatureBits()[RISCV::FeatureVendorXTTTensixWH] ||
+      getSTI().getFeatureBits()[RISCV::FeatureVendorXBDLDMA] ||
+      getSTI().getFeatureBits()[RISCV::FeatureVendorXBDLEvt] ||
+      getSTI().getFeatureBits()[RISCV::FeatureVendorXBDLZtt] ||
+      getSTI().getFeatureBits()[RISCV::FeatureVendorXBDLRVV])
     RISCVFeatures::validate(getSTI().getTargetTriple(), getSTI().getFeatureBits());
   Inst.setLoc(IDLoc);
   if (llvm::Error E = RISCV::verifyTensixMCInstruction(

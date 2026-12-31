@@ -287,13 +287,17 @@ bool RISCVInsertVSETVLIImpl::needVSETVLI(const DemandedFields &Used,
 // places.
 static VSETVLIInfo adjustIncoming(const VSETVLIInfo &PrevInfo,
                                   const VSETVLIInfo &NewInfo,
-                                  DemandedFields &Demanded) {
+                                  DemandedFields &Demanded,
+                                  const RISCVSubtarget *ST) {
   VSETVLIInfo Info = NewInfo;
 
   if (!Demanded.LMUL && !Demanded.SEWLMULRatio && PrevInfo.isKnown()) {
     if (auto NewVLMul = RISCVVType::getSameRatioLMUL(PrevInfo.getSEWLMULRatio(),
-                                                     Info.getSEW()))
-      Info.setVLMul(*NewVLMul);
+                                                     Info.getSEW())) {
+      if (!ST->hasVendorXBDLRVV() ||
+          !RISCVVType::decodeVLMUL(*NewVLMul).second)
+        Info.setVLMul(*NewVLMul);
+    }
     Demanded.LMUL = DemandedFields::LMULEqual;
   }
 
@@ -332,7 +336,8 @@ void RISCVInsertVSETVLIImpl::transferBefore(VSETVLIInfo &Info,
   if (!Info.isKnown())
     Info = NewInfo;
 
-  const VSETVLIInfo IncomingInfo = adjustIncoming(PrevInfo, NewInfo, Demanded);
+  const VSETVLIInfo IncomingInfo =
+      adjustIncoming(PrevInfo, NewInfo, Demanded, ST);
 
   // If MI only demands that VL has the same zeroness, we only need to set the
   // AVL if the zeroness differs.  This removes a vsetvli entirely if the types

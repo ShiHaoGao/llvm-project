@@ -91,7 +91,8 @@ RISCVTargetLowering::RISCVTargetLowering(const TargetMachine &TM,
 
   if (Subtarget.hasStdExtZfhmin())
     addRegisterClass(MVT::f16, &RISCV::FPR16RegClass);
-  if (Subtarget.hasStdExtZfbfmin() || Subtarget.hasVendorXAndesBFHCvt())
+  if (Subtarget.hasStdExtZfbfmin() || Subtarget.hasVendorXAndesBFHCvt() ||
+      Subtarget.hasVendorXBDLRVV())
     addRegisterClass(MVT::bf16, &RISCV::FPR16RegClass);
   if (Subtarget.hasStdExtF())
     addRegisterClass(MVT::f32, &RISCV::FPR32RegClass);
@@ -845,7 +846,7 @@ RISCVTargetLowering::RISCVTargetLowering(const TargetMachine &TM,
         {MVT::v2i8, MVT::v4i8, MVT::v2i16, MVT::v4i16, MVT::v2i32}, Legal);
   }
 
-  if (Subtarget.hasStdExtZfbfmin()) {
+  if (Subtarget.hasStdExtZfbfmin() || Subtarget.hasVendorXBDLRVV()) {
     setOperationAction({ISD::UNDEF, ISD::POISON}, MVT::bf16, Expand);
     setOperationAction(ISD::BITCAST, MVT::i16, Custom);
     setOperationAction(ISD::ConstantFP, MVT::bf16, Expand);
@@ -859,6 +860,8 @@ RISCVTargetLowering::RISCVTargetLowering(const TargetMachine &TM,
     setOperationAction(ISD::FCOPYSIGN, MVT::bf16, Custom);
     setOperationAction({ISD::FP_TO_SINT, ISD::FP_TO_UINT}, XLenVT, Custom);
     setOperationAction({ISD::SINT_TO_FP, ISD::UINT_TO_FP}, XLenVT, Custom);
+    if (Subtarget.hasVendorXBDLRVV() && !Subtarget.hasStdExtZfbfmin())
+      setOperationAction(ISD::FP_ROUND, MVT::bf16, Custom);
   }
 
   // XAndesBFHCvt converts between bf16 and f32 only, so int <-> bf16
@@ -2020,7 +2023,7 @@ RISCVTargetLowering::RISCVTargetLowering(const TargetMachine &TM,
           setOperationAction({ISD::LROUND, ISD::LLROUND}, VT, Custom);
           if (Subtarget.hasStdExtZvfofp8min())
             setOperationAction(ISD::CONVERT_FROM_ARBITRARY_FP, VT, Custom);
-          if (Subtarget.hasStdExtZfbfmin()) {
+          if (Subtarget.hasStdExtZfbfmin() || Subtarget.hasVendorXBDLRVV()) {
             setOperationAction(ISD::BUILD_VECTOR, VT, Custom);
           } else {
             // We need to custom legalize bf16 build vectors if Zfbfmin isn't
@@ -2098,7 +2101,7 @@ RISCVTargetLowering::RISCVTargetLowering(const TargetMachine &TM,
         setOperationAction(ISD::BITCAST, MVT::i64, Custom);
       if (Subtarget.hasStdExtZfhminOrZhinxmin())
         setOperationAction(ISD::BITCAST, MVT::f16, Custom);
-      if (Subtarget.hasStdExtZfbfmin())
+      if (Subtarget.hasStdExtZfbfmin() || Subtarget.hasVendorXBDLRVV())
         setOperationAction(ISD::BITCAST, MVT::bf16, Custom);
       if (Subtarget.hasStdExtFOrZfinx())
         setOperationAction(ISD::BITCAST, MVT::f32, Custom);
@@ -3137,7 +3140,7 @@ RISCVTargetLowering::getFPImmAction(const APFloat &Imm, EVT VT,
   else if (VT == MVT::f64)
     IsLegalVT = Subtarget.hasStdExtDOrZdinx();
   else if (VT == MVT::bf16)
-    IsLegalVT = Subtarget.hasStdExtZfbfmin();
+    IsLegalVT = Subtarget.hasStdExtZfbfmin() || Subtarget.hasVendorXBDLRVV();
 
   if (!IsLegalVT)
     return FPImmAction::ConstantPool;
@@ -4900,8 +4903,8 @@ static SDValue lowerBuildVectorViaDominantValues(SDValue Op, SelectionDAG &DAG,
     // is also better than using vmerge.vx as it avoids the need to
     // materialize the mask in a vector register.
     if (SDValue LastOp = Op->getOperand(Op->getNumOperands() - 1);
-        !LastOp.isUndef() && ValueCounts[LastOp] == 1 &&
-        LastOp != DominantValue) {
+        !Subtarget.hasVendorXBDLRVV() && !LastOp.isUndef() &&
+        ValueCounts[LastOp] == 1 && LastOp != DominantValue) {
       Vec = convertToScalableVector(ContainerVT, Vec, DAG, Subtarget);
       auto OpCode =
         VT.isFloatingPoint() ? RISCVISD::VFSLIDE1DOWN_VL : RISCVISD::VSLIDE1DOWN_VL;
@@ -5048,7 +5051,8 @@ static SDValue lowerBuildVectorOfConstants(SDValue Op, SelectionDAG &DAG,
   // For very small build_vectors, use a single scalar insert of a constant.
   // TODO: Base this on constant rematerialization cost, not size.
   const unsigned EltBitSize = VT.getScalarSizeInBits();
-  if (VT.getSizeInBits() <= 32 && ISD::isBuildVectorOfConstantSDNodes(Op)) {
+  if (!Subtarget.hasVendorXBDLRVV() && VT.getSizeInBits() <= 32 &&
+      ISD::isBuildVectorOfConstantSDNodes(Op)) {
     MVT ViaIntVT = MVT::getIntegerVT(VT.getSizeInBits());
     assert((ViaIntVT == MVT::i16 || ViaIntVT == MVT::i32) &&
            "Unexpected sequence type");
@@ -5095,7 +5099,9 @@ static SDValue lowerBuildVectorOfConstants(SDValue Op, SelectionDAG &DAG,
   if (VT.isInteger() && EltBitSize < Subtarget.getELen() &&
       ISD::isBuildVectorOfConstantSDNodes(Op) &&
       BV->getRepeatedSequence(Sequence) &&
-      (Sequence.size() * EltBitSize) <= Subtarget.getELen()) {
+      (Sequence.size() * EltBitSize) <= Subtarget.getELen() &&
+      (!Subtarget.hasVendorXBDLRVV() ||
+       VT.getFixedSizeInBits() >= Subtarget.getRealMinVLen())) {
     unsigned SeqLen = Sequence.size();
     MVT ViaIntVT = MVT::getIntegerVT(EltBitSize * SeqLen);
     assert((ViaIntVT == MVT::i16 || ViaIntVT == MVT::i32 ||
@@ -9206,8 +9212,49 @@ SDValue RISCVTargetLowering::LowerOperation(SDValue Op,
       return SplitVectorOp(Op, DAG);
     return lowerFMAXIMUM_FMINIMUM(Op, DAG, Subtarget);
   case ISD::FP_ROUND:
-    if (!Op.getValueType().isVector())
+    if (!Op.getValueType().isVector()) {
+      if (Op.getSimpleValueType() == MVT::bf16 &&
+          Subtarget.hasVendorXBDLRVV() && !Subtarget.hasStdExtZfbfmin()) {
+        SDLoc DL(Op);
+        MVT XLenVT = Subtarget.getXLenVT();
+        SDValue Src = Op.getOperand(0);
+        if (Src.getSimpleValueType() == MVT::f64)
+          return lowerFP_ROUND_F64ToBF16(Op, DAG, Subtarget);
+        SDValue RawBits =
+            Subtarget.is64Bit()
+                ? DAG.getNode(RISCVISD::FMV_X_ANYEXTW_RV64, DL, XLenVT, Src)
+                : DAG.getBitcast(XLenVT, Src);
+        SDValue Bits = DAG.getNode(ISD::AND, DL, XLenVT, RawBits,
+                                   DAG.getConstant(0xffffffffULL, DL, XLenVT));
+        // IEEE-754 RNE rounding to BF16 + quiet-NaN preservation (zero libcall).
+        SDValue AbsBits =
+            DAG.getNode(ISD::AND, DL, XLenVT, Bits,
+                        DAG.getConstant(0x7fffffffULL, DL, XLenVT));
+        SDValue ExpMask = DAG.getConstant(0x7f800000ULL, DL, XLenVT);
+        SDValue IsNaN =
+            DAG.getSetCC(DL, XLenVT, AbsBits, ExpMask, ISD::SETUGT);
+        SDValue Lsb = DAG.getNode(
+            ISD::AND, DL, XLenVT,
+            DAG.getNode(ISD::SRL, DL, XLenVT, Bits,
+                        DAG.getConstant(16, DL, XLenVT)),
+            DAG.getConstant(1, DL, XLenVT));
+        SDValue Bias = DAG.getNode(ISD::ADD, DL, XLenVT, Lsb,
+                                   DAG.getConstant(0x7fffULL, DL, XLenVT));
+        SDValue Rounded = DAG.getNode(
+            ISD::SRL, DL, XLenVT,
+            DAG.getNode(ISD::ADD, DL, XLenVT, Bits, Bias),
+            DAG.getConstant(16, DL, XLenVT));
+        SDValue QNaN = DAG.getNode(
+            ISD::OR, DL, XLenVT,
+            DAG.getNode(ISD::SRL, DL, XLenVT, Bits,
+                        DAG.getConstant(16, DL, XLenVT)),
+            DAG.getConstant(0x0040ULL, DL, XLenVT));
+        SDValue Bf16Bits =
+            DAG.getNode(ISD::SELECT, DL, XLenVT, IsNaN, QNaN, Rounded);
+        return DAG.getNode(RISCVISD::FMV_H_X, DL, MVT::bf16, Bf16Bits);
+      }
       return lowerFP_ROUND_F64ToBF16(Op, DAG, Subtarget);
+    }
     [[fallthrough]];
   case ISD::FP_EXTEND:
     return lowerVectorFPExtendOrRound(Op, DAG);
@@ -32203,7 +32250,7 @@ bool RISCVTargetLowering::allowsMisalignedMemoryAccesses(
 EVT RISCVTargetLowering::getOptimalMemOpType(
     LLVMContext &Context, const MemOp &Op,
     const AttributeList &FuncAttributes) const {
-  if (!Subtarget.hasVInstructions())
+  if (!Subtarget.hasVInstructions() || Subtarget.hasVendorXBDLRVV())
     return MVT::Other;
 
   if (FuncAttributes.hasFnAttr(Attribute::NoImplicitFloat))
