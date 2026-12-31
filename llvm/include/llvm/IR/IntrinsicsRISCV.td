@@ -2543,3 +2543,4 @@ include "llvm/IR/IntrinsicsRISCVBuckyballExt.td"
 // XSAI ZAMES/ZMASYNC extensions
 //===----------------------------------------------------------------------===//
 include "llvm/IR/IntrinsicsRISCVXSAIZamesZmasync.td"
+include "llvm/IR/IntrinsicsRISCVTX.td"
